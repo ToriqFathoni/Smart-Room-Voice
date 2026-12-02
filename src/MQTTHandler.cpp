@@ -5,29 +5,32 @@
 #include <ArduinoJson.h>
 #include <cstring>
 #include <cstdlib>
+#include <cctype>
 #include "Config.h"
 #include "SharedTypes.h"
 #include "MQTTHandler.h"
 
 struct FeedbackItem {
+    char type[24];
     char status[24];
-    char detail[64];
+    char target[16];
+    char action[16];
+    char detail[80];
 };
 
 static WiFiClient wifiClient;
 static PubSubClient mqttClient(wifiClient);
 static QueueHandle_t qFeedback = nullptr;
 
-static const char* TOPIC_CMD_NOW = "room/command/now";
-static const char* TOPIC_RULES_NEW = "room/rules/new";
-static const char* TOPIC_RULES_CLEAR = "room/rules/clear";
-static const char* TOPIC_TELEMETRY = "room/status/telemetry";
-static const char* TOPIC_FEEDBACK = "room/status/feedback";
+static const char* TOPIC_CMD_NOW        = "room/command/now";
+static const char* TOPIC_RULES_NEW      = "room/rules/new";
+static const char* TOPIC_RULES_CLEAR    = "room/rules/clear";
+static const char* TOPIC_ALERT_REJECTED = "room/alert/rejected";
+static const char* TOPIC_TELEMETRY      = "room/status/telemetry";
+static const char* TOPIC_FEEDBACK       = "room/status/feedback";
 
 static void copyStr(char* dst, size_t dstSize, const char* src) {
-    if (dstSize == 0) {
-        return;
-    }
+    if (dstSize == 0) return;
     if (src == nullptr) {
         dst[0] = '\0';
         return;
@@ -36,27 +39,64 @@ static void copyStr(char* dst, size_t dstSize, const char* src) {
     dst[dstSize - 1] = '\0';
 }
 
+static void normalizeTarget(char* dst, size_t dstSize, const char* raw) {
+    char tmp[16];
+    copyStr(tmp, sizeof(tmp), raw);
+    for (size_t i = 0; tmp[i]; ++i) tmp[i] = static_cast<char>(tolower(static_cast<unsigned char>(tmp[i])));
+    if (strcmp(tmp, "lamp") == 0) copyStr(dst, dstSize, "lampu");
+    else if (strcmp(tmp, "fan") == 0) copyStr(dst, dstSize, "kipas");
+    else copyStr(dst, dstSize, tmp);
+}
+
+static void normalizeAction(char* dst, size_t dstSize, const char* raw) {
+    char tmp[16];
+    copyStr(tmp, sizeof(tmp), raw);
+    for (size_t i = 0; tmp[i]; ++i) tmp[i] = static_cast<char>(tolower(static_cast<unsigned char>(tmp[i])));
+    if (strcmp(tmp, "on") == 0) copyStr(dst, dstSize, "turn_on");
+    else if (strcmp(tmp, "off") == 0) copyStr(dst, dstSize, "turn_off");
+    else copyStr(dst, dstSize, tmp);
+}
+
+static bool isWhitelistedTarget(const char* t) {
+    return strcmp(t, "lampu") == 0 || strcmp(t, "kipas") == 0 || strcmp(t, "ac") == 0;
+}
+
+static bool isWhitelistedAction(const char* a) {
+    return strcmp(a, "turn_on") == 0 || strcmp(a, "turn_off") == 0;
+}
+
 void publishFeedback(const char* status, const char* detail) {
-    if (qFeedback == nullptr) {
-        return;
-    }
+    if (qFeedback == nullptr) return;
     FeedbackItem item{};
+    copyStr(item.type, sizeof(item.type), status != nullptr ? status : "info");
     copyStr(item.status, sizeof(item.status), status != nullptr ? status : "unknown");
     copyStr(item.detail, sizeof(item.detail), detail != nullptr ? detail : "");
     xQueueSend(qFeedback, &item, pdMS_TO_TICKS(20));
 }
 
+void publishTypedFeedback(const char* type, const char* target, const char* action, const char* detail) {
+    if (qFeedback == nullptr) return;
+    FeedbackItem item{};
+    copyStr(item.type, sizeof(item.type), type != nullptr ? type : "info");
+    copyStr(item.status, sizeof(item.status), strcmp(item.type, "rule_executed") == 0 ? "rule_triggered" : item.type);
+    copyStr(item.target, sizeof(item.target), target != nullptr ? target : "");
+    copyStr(item.action, sizeof(item.action), action != nullptr ? action : "");
+    copyStr(item.detail, sizeof(item.detail), detail != nullptr ? detail : "");
+    xQueueSend(qFeedback, &item, pdMS_TO_TICKS(20));
+}
+
 static void flushFeedbackQueue() {
-    if (qFeedback == nullptr || !mqttClient.connected()) {
-        return;
-    }
+    if (qFeedback == nullptr || !mqttClient.connected()) return;
     FeedbackItem item{};
     while (xQueueReceive(qFeedback, &item, 0) == pdTRUE) {
         JsonDocument doc;
+        doc["type"] = item.type;
         doc["status"] = item.status;
+        if (item.target[0] != '\0') doc["target"] = item.target;
+        if (item.action[0] != '\0') doc["action"] = item.action;
         doc["detail"] = item.detail;
         doc["uptime_ms"] = millis();
-        char payload[256];
+        char payload[320];
         serializeJson(doc, payload, sizeof(payload));
         mqttClient.publish(TOPIC_FEEDBACK, payload);
     }
@@ -70,15 +110,16 @@ static void handleCommandNow(const uint8_t* payload, unsigned int length) {
         return;
     }
     ActuatorCmd cmd{};
-    copyStr(cmd.target, sizeof(cmd.target), doc["target"] | "");
-    copyStr(cmd.action, sizeof(cmd.action), doc["action"] | "");
-    if (cmd.target[0] == '\0' || cmd.action[0] == '\0') {
-        publishFeedback("error", "missing_target_or_action");
+    normalizeTarget(cmd.target, sizeof(cmd.target), doc["target"] | "");
+    normalizeAction(cmd.action, sizeof(cmd.action), doc["action"] | "");
+
+    if (!isWhitelistedTarget(cmd.target) || !isWhitelistedAction(cmd.action)) {
+        publishFeedback("error", "rejected_by_esp32_guard");
+        ActuatorCmd alertCmd{"buzzer", "alert"};
+        xQueueSend(qCmdToActuator, &alertCmd, pdMS_TO_TICKS(50));
         return;
     }
-    if (xQueueSend(qCmdToActuator, &cmd, pdMS_TO_TICKS(100)) == pdTRUE) {
-        publishFeedback("ok", "command_queued");
-    } else {
+    if (xQueueSend(qCmdToActuator, &cmd, pdMS_TO_TICKS(100)) != pdTRUE) {
         publishFeedback("error", "command_queue_full");
     }
 }
@@ -93,14 +134,15 @@ static void handleRulesNew(const uint8_t* payload, unsigned int length) {
     RuleItem rule{};
     rule.active = true;
     rule.triggered = false;
-    copyStr(rule.target, sizeof(rule.target), doc["target"] | "");
-    copyStr(rule.action, sizeof(rule.action), doc["action"] | "");
+    normalizeTarget(rule.target, sizeof(rule.target), doc["target"] | "");
+    normalizeAction(rule.action, sizeof(rule.action), doc["action"] | "");
     copyStr(rule.triggerType, sizeof(rule.triggerType), doc["trigger_type"] | "");
     copyStr(rule.comparator, sizeof(rule.comparator), doc["comparator"] | "");
     rule.triggerValue = doc["trigger_value"] | 0.0f;
 
-    if (rule.target[0] == '\0' || rule.action[0] == '\0' || rule.triggerType[0] == '\0' || rule.comparator[0] == '\0') {
-        publishFeedback("error", "incomplete_rule_fields");
+    if (!isWhitelistedTarget(rule.target) || !isWhitelistedAction(rule.action) ||
+        rule.triggerType[0] == '\0' || rule.comparator[0] == '\0') {
+        publishFeedback("error", "incomplete_or_illegal_rule");
         return;
     }
     if (xQueueSend(qRuleToEngine, &rule, pdMS_TO_TICKS(100)) == pdTRUE) {
@@ -117,10 +159,24 @@ static void handleRulesClear() {
             activeRules[i].triggered = false;
         }
         xSemaphoreGive(mtxRules);
+        Serial.println("[MQTT] Seluruh rule aktif dihapus (room/rules/clear).");
         publishFeedback("ok", "rules_cleared");
     } else {
         publishFeedback("error", "rules_mutex_timeout");
     }
+}
+
+static void handleAlertRejected(const uint8_t* payload, unsigned int length) {
+    JsonDocument doc;
+    deserializeJson(doc, payload, length);
+    const char* reason = doc["reason"] | "rejected_by_validator";
+    const char* transcript = doc["transcript"] | "";
+    Serial.printf("[SECURITY ALERT] Perintah ditolak Node-RED: \"%s\" -> %s\n", transcript, reason);
+
+    ActuatorCmd buzCmd{};
+    copyStr(buzCmd.target, sizeof(buzCmd.target), "buzzer");
+    copyStr(buzCmd.action, sizeof(buzCmd.action), "alert");
+    xQueueSend(qCmdToActuator, &buzCmd, pdMS_TO_TICKS(100));
 }
 
 static void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
@@ -130,6 +186,8 @@ static void onMqttMessage(char* topic, uint8_t* payload, unsigned int length) {
         handleRulesNew(payload, length);
     } else if (strcmp(topic, TOPIC_RULES_CLEAR) == 0) {
         handleRulesClear();
+    } else if (strcmp(topic, TOPIC_ALERT_REJECTED) == 0) {
+        handleAlertRejected(payload, length);
     }
 }
 
@@ -146,9 +204,11 @@ static bool connectMqtt() {
     }
 
     if (connected) {
-        mqttClient.subscribe(TOPIC_CMD_NOW);
-        mqttClient.subscribe(TOPIC_RULES_NEW);
-        mqttClient.subscribe(TOPIC_RULES_CLEAR);
+        Serial.printf("[MQTT] Terhubung ke broker %s:%d sebagai %s\n", MQTT_BROKER, MQTT_PORT, clientId);
+        mqttClient.subscribe(TOPIC_CMD_NOW, 1);
+        mqttClient.subscribe(TOPIC_RULES_NEW, 1);
+        mqttClient.subscribe(TOPIC_RULES_CLEAR, 1);
+        mqttClient.subscribe(TOPIC_ALERT_REJECTED, 1);
         publishFeedback("online", "esp32s3_connected");
         flushFeedbackQueue();
     }
@@ -156,40 +216,50 @@ static bool connectMqtt() {
 }
 
 static void publishTelemetry() {
-    if (!mqttClient.connected()) {
-        return;
-    }
+    if (!mqttClient.connected()) return;
 
-    if (xSemaphoreTake(mtxRules, pdMS_TO_TICKS(100)) != pdTRUE) {
-        return;
-    }
-
+    if (xSemaphoreTake(mtxRules, pdMS_TO_TICKS(100)) != pdTRUE) return;
     if (xSemaphoreTake(mtxSensor, pdMS_TO_TICKS(100)) != pdTRUE) {
+        xSemaphoreGive(mtxRules);
+        return;
+    }
+    if (xSemaphoreTake(mtxActuator, pdMS_TO_TICKS(100)) != pdTRUE) {
+        xSemaphoreGive(mtxSensor);
         xSemaphoreGive(mtxRules);
         return;
     }
 
     int activeRuleCount = 0;
     for (int i = 0; i < 10; ++i) {
-        if (activeRules[i].active) {
-            activeRuleCount++;
-        }
+        if (activeRules[i].active) activeRuleCount++;
     }
-    SensorData snapshot = currentSensor;
+    SensorData snapSensor = currentSensor;
+    ActuatorState snapAct = currentActuators;
 
+    xSemaphoreGive(mtxActuator);
     xSemaphoreGive(mtxSensor);
     xSemaphoreGive(mtxRules);
 
     JsonDocument doc;
-    doc["pir_motion"] = snapshot.pirMotion;
-    doc["last_motion_ms"] = snapshot.lastMotionMs;
-    doc["temp_c"] = snapshot.tempC;
-    doc["hum_pct"] = snapshot.humPct;
-    doc["is_valid"] = snapshot.isValid;
+    // Field kontrak ringkas (Orang 4 Dashboard) & field detail firmware (Orang 1)
+    if (snapSensor.isValid) {
+        doc["temp"]   = snapSensor.tempC;
+        doc["temp_c"] = snapSensor.tempC;
+        doc["hum"]    = snapSensor.humPct;
+        doc["hum_pct"] = snapSensor.humPct;
+        doc["pir"]    = snapSensor.pirMotion ? 1 : 0;
+        doc["pir_motion"] = snapSensor.pirMotion;
+    }
+    doc["lampu"]        = snapAct.lampuOn ? 1 : 0;
+    doc["kipas"]        = snapAct.kipasOn ? 1 : 0;
+    doc["ac"]           = snapAct.acOn ? 1 : 0;
+    doc["rules"]        = activeRuleCount;
     doc["active_rules"] = activeRuleCount;
-    doc["uptime_ms"] = millis();
+    doc["is_valid"]     = snapSensor.isValid;
+    doc["last_motion_ms"] = snapSensor.lastMotionMs;
+    doc["uptime_ms"]    = millis();
 
-    char payload[256];
+    char payload[384];
     serializeJson(doc, payload, sizeof(payload));
     mqttClient.publish(TOPIC_TELEMETRY, payload);
 }
@@ -199,13 +269,31 @@ static void processAudioQueue() {
     while (xQueueReceive(qAudioToNet, &audioMsg, 0) == pdTRUE) {
         if (audioMsg.wavPtr != nullptr) {
             if (audioMsg.wavLen > 0 && WiFi.status() == WL_CONNECTED) {
+                Serial.printf("[HTTP] Mengunggah audio WAV (%u byte) ke %s ...\n",
+                              static_cast<unsigned>(audioMsg.wavLen), NODE_RED_VOICE_URL);
                 HTTPClient http;
-                http.setTimeout(8000);
+                http.setTimeout(HTTP_VOICE_TIMEOUT_MS);
                 if (http.begin(NODE_RED_VOICE_URL)) {
                     http.addHeader("Content-Type", "audio/wav");
                     int httpCode = http.POST(audioMsg.wavPtr, audioMsg.wavLen);
+                    String resp = http.getString();
+                    Serial.printf("[HTTP] Respons %d: %s\n", httpCode, resp.c_str());
+
                     if (httpCode >= 200 && httpCode < 300) {
-                        publishFeedback("ok", "voice_uploaded");
+                        if (resp.indexOf("\"IGNORED\"") >= 0) {
+                            Serial.printf("[Voice] Diabaikan (tanpa kata kunci \"%s\"). Kembali mendengarkan...\n",
+                                          WAKE_WORD_PHRASE);
+                        } else {
+                            publishFeedback("ok", "voice_accepted");
+                            ActuatorCmd ackCmd{"buzzer", "ack"};
+                            xQueueSend(qCmdToActuator, &ackCmd, pdMS_TO_TICKS(50));
+                        }
+                    } else if (httpCode == 422) {
+                        // Jika MQTT sedang terputus, bunyikan buzzer langsung dari respons HTTP 422
+                        if (!mqttClient.connected()) {
+                            ActuatorCmd rejCmd{"buzzer", "alert"};
+                            xQueueSend(qCmdToActuator, &rejCmd, pdMS_TO_TICKS(50));
+                        }
                     } else {
                         publishFeedback("error", "voice_upload_failed");
                     }
@@ -214,7 +302,8 @@ static void processAudioQueue() {
                     publishFeedback("error", "http_begin_failed");
                 }
             } else {
-                publishFeedback("error", "wifi_disconnected_or_empty_wav");
+                Serial.println("[HTTP] Gagal upload WAV: WiFi belum terhubung!");
+                publishFeedback("error", "wifi_disconnected");
             }
             free(audioMsg.wavPtr);
             audioMsg.wavPtr = nullptr;
@@ -231,6 +320,7 @@ void Task_MQTTHandler(void* pvParameters) {
 
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+    Serial.printf("[WiFi] Menghubungkan ke SSID: %s ...\n", WIFI_SSID);
     WiFi.begin(WIFI_SSID, WIFI_PASS);
 
     mqttClient.setBufferSize(1024);
@@ -238,6 +328,7 @@ void Task_MQTTHandler(void* pvParameters) {
     mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
     mqttClient.setCallback(onMqttMessage);
 
+    bool wifiLogged = false;
     uint32_t lastWifiCheckMs = 0;
     uint32_t lastMqttAttemptMs = 0;
     uint32_t lastTelemetryMs = 0;
@@ -245,11 +336,16 @@ void Task_MQTTHandler(void* pvParameters) {
     for (;;) {
         uint32_t now = millis();
         if (WiFi.status() != WL_CONNECTED) {
+            wifiLogged = false;
             if (now - lastWifiCheckMs >= 10000) {
                 lastWifiCheckMs = now;
                 WiFi.reconnect();
             }
         } else {
+            if (!wifiLogged) {
+                wifiLogged = true;
+                Serial.printf("[WiFi] Terhubung! IP ESP32-S3: %s\n", WiFi.localIP().toString().c_str());
+            }
             if (!mqttClient.connected()) {
                 if (now - lastMqttAttemptMs >= 5000) {
                     lastMqttAttemptMs = now;
@@ -258,7 +354,7 @@ void Task_MQTTHandler(void* pvParameters) {
             } else {
                 mqttClient.loop();
                 flushFeedbackQueue();
-                if (now - lastTelemetryMs >= 10000) {
+                if (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
                     lastTelemetryMs = now;
                     publishTelemetry();
                 }

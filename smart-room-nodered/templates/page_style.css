@@ -1,0 +1,78 @@
+/* Seamless Full-Bleed App Shell Styling — Strips Default FlowFuse Chrome */
+html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background-color: #ffffff !important;
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* Hide default FlowFuse top app bar & footer so the 3-column canvas sits seamlessly edge-to-edge */
+header.v-toolbar,
+.v-app-bar,
+.nrdb-app-bar,
+.v-navigation-drawer {
+    display: none !important;
+}
+
+.v-main {
+    padding-top: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    background: #ffffff !important;
+}
+
+.nrdb-layout--grid,
+.v-container,
+main.v-main > div {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    gap: 0 !important;
+}
+
+.sr-shell-group,
+.sr-shell-group > .v-card,
+.sr-shell-group > .v-card > .v-card-text,
+.sr-shell-group .nrdb-ui-widget {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+}
+
+@keyframes srFanSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+.sr-fan-spin {
+    animation: srFanSpin 2.2s linear infinite;
+}
+
+@keyframes srPulseRing {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(1.25); }
+}
+.sr-live-dot {
+    animation: srPulseRing 2s ease-in-out infinite;
+}
+
+/* Subtle custom scrollbars */
+.sr-thin-scroll::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+}
+.sr-thin-scroll::-webkit-scrollbar-track {
+    background: transparent;
+}
+.sr-thin-scroll::-webkit-scrollbar-thumb {
+    background: #e2e8f0;
+    border-radius: 99px;
+}
+.sr-thin-scroll::-webkit-scrollbar-thumb:hover {
+    background: #cbd5e1;
+}

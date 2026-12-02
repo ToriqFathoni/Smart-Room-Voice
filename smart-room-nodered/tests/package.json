@@ -1,0 +1,7 @@
+{
+  "name": "smart-room-tests",
+  "private": true,
+  "description": "Alat bantu uji Smart Room (broker dev + smoke test end-to-end)",
+  "scripts": { "broker": "node dev_broker.js", "mock": "node mock_gemini.js", "e2e": "node e2e_smoke.js" },
+  "dependencies": { "aedes": "^0.51.0", "mqtt": "^5.0.0" }
+}

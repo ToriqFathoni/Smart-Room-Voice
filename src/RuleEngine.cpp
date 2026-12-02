@@ -8,26 +8,31 @@
 static TaskHandle_t ruleEngineTaskHandle = nullptr;
 
 static bool compareMetric(float lhs, const char* comparator, float rhs) {
-    if (strcmp(comparator, ">") == 0) {
-        return lhs > rhs;
-    }
-    if (strcmp(comparator, ">=") == 0) {
-        return lhs >= rhs;
-    }
-    if (strcmp(comparator, "<") == 0) {
-        return lhs < rhs;
-    }
-    if (strcmp(comparator, "<=") == 0) {
-        return lhs <= rhs;
-    }
-    if (strcmp(comparator, "==") == 0) {
-        return fabsf(lhs - rhs) < 0.01f;
-    }
+    if (strcmp(comparator, ">") == 0)  return lhs > rhs;
+    if (strcmp(comparator, ">=") == 0) return lhs >= rhs;
+    if (strcmp(comparator, "<") == 0)  return lhs < rhs;
+    if (strcmp(comparator, "<=") == 0) return lhs <= rhs;
+    if (strcmp(comparator, "==") == 0) return fabsf(lhs - rhs) < 0.01f;
     return false;
 }
 
 static void insertRule(const RuleItem& newRule) {
     if (xSemaphoreTake(mtxRules, pdMS_TO_TICKS(100)) == pdTRUE) {
+        // Cek duplikat terlebih dahulu agar tidak memboroskan slot
+        for (int i = 0; i < 10; ++i) {
+            if (activeRules[i].active &&
+                strcmp(activeRules[i].target, newRule.target) == 0 &&
+                strcmp(activeRules[i].action, newRule.action) == 0 &&
+                strcmp(activeRules[i].triggerType, newRule.triggerType) == 0 &&
+                strcmp(activeRules[i].comparator, newRule.comparator) == 0 &&
+                fabsf(activeRules[i].triggerValue - newRule.triggerValue) < 0.01f) {
+                activeRules[i].triggered = false;
+                xSemaphoreGive(mtxRules);
+                publishFeedback("ok", "rule_refreshed");
+                return;
+            }
+        }
+
         bool inserted = false;
         for (int i = 0; i < 10; ++i) {
             if (!activeRules[i].active) {
@@ -35,6 +40,9 @@ static void insertRule(const RuleItem& newRule) {
                 activeRules[i].active = true;
                 activeRules[i].triggered = false;
                 inserted = true;
+                Serial.printf("[RuleEngine] Rule #%d aktif: jika %s %s %.1f -> %s %s\n",
+                              i + 1, newRule.triggerType, newRule.comparator,
+                              newRule.triggerValue, newRule.target, newRule.action);
                 break;
             }
         }
@@ -50,10 +58,7 @@ static void insertRule(const RuleItem& newRule) {
 }
 
 static void evaluateRules() {
-    if (xSemaphoreTake(mtxRules, pdMS_TO_TICKS(100)) != pdTRUE) {
-        return;
-    }
-
+    if (xSemaphoreTake(mtxRules, pdMS_TO_TICKS(100)) != pdTRUE) return;
     if (xSemaphoreTake(mtxSensor, pdMS_TO_TICKS(100)) != pdTRUE) {
         xSemaphoreGive(mtxRules);
         return;
@@ -65,9 +70,7 @@ static void evaluateRules() {
     if (snapshot.isValid) {
         for (int i = 0; i < 10; ++i) {
             RuleItem& rule = activeRules[i];
-            if (!rule.active) {
-                continue;
-            }
+            if (!rule.active) continue;
 
             float metricValue = 0.0f;
             bool knownTrigger = true;
@@ -87,9 +90,7 @@ static void evaluateRules() {
                 knownTrigger = false;
             }
 
-            if (!knownTrigger) {
-                continue;
-            }
+            if (!knownTrigger) continue;
 
             bool conditionMet = compareMetric(metricValue, rule.comparator, rule.triggerValue);
             if (conditionMet && !rule.triggered) {
@@ -101,9 +102,12 @@ static void evaluateRules() {
 
                 if (xQueueSend(qCmdToActuator, &cmd, pdMS_TO_TICKS(100)) == pdTRUE) {
                     rule.triggered = true;
-                    char detail[64];
-                    snprintf(detail, sizeof(detail), "rule_fired:%s->%s", rule.target, rule.action);
-                    publishFeedback("rule_triggered", detail);
+                    char condDesc[64];
+                    snprintf(condDesc, sizeof(condDesc), "%s %s %.1f",
+                             rule.triggerType, rule.comparator, rule.triggerValue);
+                    Serial.printf("[RuleEngine] RULE JALAN: %s -> %s (%s)\n",
+                                  rule.target, rule.action, condDesc);
+                    publishTypedFeedback("rule_executed", rule.target, rule.action, condDesc);
                 }
             } else if (!conditionMet && rule.triggered) {
                 rule.triggered = false;

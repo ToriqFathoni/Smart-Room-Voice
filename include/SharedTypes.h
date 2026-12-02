@@ -8,14 +8,21 @@
 struct SensorData {
     bool pirMotion;
     uint32_t lastMotionMs;
+    uint32_t lastUpdateMs;
     float tempC;
     float humPct;
     bool isValid;
 };
 
+struct ActuatorState {
+    bool lampuOn;
+    bool kipasOn;
+    bool acOn;
+};
+
 struct ActuatorCmd {
-    char target[16];
-    char action[16];
+    char target[16];    // "lampu" | "kipas" | "ac" | "buzzer"
+    char action[16];    // "turn_on" | "turn_off" | "alert" | "ack" | "rec_start" | "rec_done"
 };
 
 struct RuleItem {
@@ -46,4 +53,5 @@ extern TimerHandle_t tmrRuleEval;
 extern TimerHandle_t tmrRecStop;
 
 extern SensorData currentSensor;
+extern ActuatorState currentActuators;
 extern RuleItem activeRules[10];

@@ -4,3 +4,13 @@
 .vscode/launch.json
 .vscode/ipch
 include/Config.h
+
+# Environment & Secrets (Node-RED / Gemini / Blynk)
+.env
+smart-room-nodered/.env
+**/flows_cred.json
+
+# Node.js & Logs
+node_modules/
+**/node_modules/
+*.log
