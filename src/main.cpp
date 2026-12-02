@@ -21,7 +21,7 @@ TimerHandle_t tmrRuleEval = nullptr;
 TimerHandle_t tmrRecStop = nullptr;
 
 SensorData currentSensor = {false, 0, 0, 0.0f, 0.0f, false};
-ActuatorState currentActuators = {false, false, false};
+ActuatorState currentActuators = {false, false, false, 24};
 RuleItem activeRules[10] = {};
 
 void setup() {
@@ -42,6 +42,7 @@ void setup() {
 
     memset(&currentSensor, 0, sizeof(currentSensor));
     memset(&currentActuators, 0, sizeof(currentActuators));
+    currentActuators.acTemp = 24;
     memset(activeRules, 0, sizeof(activeRules));
 
     qAudioToNet    = xQueueCreate(4, sizeof(AudioBufferMsg));

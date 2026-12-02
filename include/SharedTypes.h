@@ -18,11 +18,13 @@ struct ActuatorState {
     bool lampuOn;
     bool kipasOn;
     bool acOn;
+    uint8_t acTemp;     // Target suhu AC aktif (16-30 C, default 24)
 };
 
 struct ActuatorCmd {
     char target[16];    // "lampu" | "kipas" | "ac" | "buzzer"
     char action[16];    // "turn_on" | "turn_off" | "alert" | "ack" | "rec_start" | "rec_done"
+    uint8_t acTemp;     // 0 = pakai suhu default/terakhir, atau 16-30 C untuk AC
 };
 
 struct RuleItem {

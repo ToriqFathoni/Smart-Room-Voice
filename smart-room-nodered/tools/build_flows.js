@@ -10,6 +10,7 @@ const root = path.join(__dirname, "..");
 const readFn  = n => fs.readFileSync(path.join(root, "functions", n + ".js"), "utf8").trim() + "\n";
 const readTpl = n => fs.readFileSync(path.join(root, "templates", n), "utf8").trim() + "\n";
 const prompt  = fs.readFileSync(path.join(root, "gemini_system_prompt.txt"), "utf8").trim();
+const sttScriptPath = path.join(root, "tools", "stt_gate.py");
 
 const T = "tab_main";
 const nodes = [];
@@ -44,7 +45,9 @@ add({ id: "g_shell", type: "ui-group", name: "SmartRoom Seamless Shell", page: "
 // ---------- HELPER NODE ----------
 const comment = (id, name, x, y, info) => add({ id, type: "comment", z: T, name, info: info || "", x, y, wires: [] });
 const fn = (id, name, file, outputs, x, y, wires, extra) => {
-    const code = readFn(file).replace("__SYSTEM_PROMPT_JSON__", () => JSON.stringify(prompt));
+    const code = readFn(file)
+        .replace("__SYSTEM_PROMPT_JSON__", () => JSON.stringify(prompt))
+        .replace("__STT_SCRIPT_JSON__", () => JSON.stringify(sttScriptPath));
     return add(Object.assign({ id, type: "function", z: T, name, func: code, outputs, timeout: 0, noerr: 0,
                                initialize: "", finalize: "", libs: [], x, y, wires }, extra || {}));
 };
@@ -77,10 +80,18 @@ add({ id: "http_text", type: "http in", z: T, name: "POST /api/text", url: "/api
       x: 150, y: 180, wires: [["f_norm_text"]] });
 fn("f_norm_text", "Normalize Teks (HTTP)", "norm_http_text", 2, 410, 180, w(["f_build"], ["http_res"]));
 
-// A3 HTTP suara
+// A3 HTTP suara -> Gerbang STT Gratis + Filter Ketat "Woi Suki" (sebelum Gemini!)
 add({ id: "http_voice", type: "http in", z: T, name: "POST /api/voice (audio WAV)", url: "/api/voice", method: "post", upload: false, swaggerDoc: "",
       x: 170, y: 240, wires: [["f_norm_voice"]] });
-fn("f_norm_voice", "Normalize Audio (HTTP)", "norm_http_voice", 2, 410, 240, w(["f_build"], ["http_res"]));
+fn("f_norm_voice", "Normalize Audio (HTTP)", "norm_http_voice", 2, 410, 240, w(["f_voice_gate"], ["http_res"]));
+fn("f_voice_gate", "Voice Wake Gate (Woi Suki)", "voice_wake_gate", 2, 640, 240, w(["f_build"], ["http_res"]), {
+    libs: [
+        { var: "fs", module: "fs" },
+        { var: "os", module: "os" },
+        { var: "path", module: "path" },
+        { var: "cp", module: "child_process" }
+    ]
+});
 
 // A5 Gemini
 fn("f_build", "Build Gemini Request", "build_request", 2, 880, 150, w(["http_gemini"], ["f_validate"]));

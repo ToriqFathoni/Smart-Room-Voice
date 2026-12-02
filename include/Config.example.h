@@ -52,14 +52,17 @@
 // 3. PARAMETER AUDIO & SENSOR BLE
 // =====================================================================
 #define AUDIO_SAMPLE_RATE       16000
-#define VOICE_RECORD_MS         4000    // Durasi rekam 4 detik (~128 KB di PSRAM)
-#define AUDIO_GAIN_SHIFT        14      // Shift 32-bit I2S INMP441 ke 16-bit PCM (kecilkan ke 13 jika suara pelan)
+#define VOICE_RECORD_MS         8000    // Durasi rekam MAKSIMAL 8 detik (~256 KB di PSRAM)
+#define VOICE_MIN_RECORD_MS     1800    // Durasi minimal 1.8 detik sebelum cek hening
+#define VOICE_SILENCE_STOP_MS   1200    // Auto-stop otomatis setelah 1.2 detik hening (hemat waktu & kuota!)
+#define VOICE_SILENCE_RMS_THRESH 900    // AC-RMS di bawah angka ini dianggap hening
+#define AUDIO_GAIN_SHIFT        15      // Shift 32-bit I2S INMP441 ke 16-bit PCM (15 = normal, 16 = lebih pelan)
 
 // Mode dengar kontinu: 1 = Mic INMP441 selalu mendengarkan suara otomatis (tanpa perlu pencet tombol)
 // Set 0 jika ingin hanya merekam saat tombol PTT / Serial 'r' ditekan
 #define WAKE_WORD_PHRASE        "Woi Suki"
 #define ENABLE_AUTO_VOICE_WAKE  1
-#define VOICE_WAKE_RMS_THRESH   2200    // Naikkan (mis. 3500) jika ruangan ramai, turunkan (1400) jika kurang peka
+#define VOICE_WAKE_RMS_THRESH   2200    // Ambang AC-RMS (setelah hapus DC offset); naikkan jika ruangan ramai
 #define AUDIO_PREROLL_MS        450     // Simpan 450ms audio sebelum trigger agar kata "Woi" tidak terpotong!
 
 // Batas waktu tanpa paket BLE sebelum sensor dianggap offline (ms)
@@ -69,11 +72,28 @@
 #define TELEMETRY_INTERVAL_MS   5000
 
 // =====================================================================
-// 4. KODE RAW IR AC / KIPAS DEMO (DALAM MIKRODETIK: MARK, SPACE, ...)
-//    Ganti isi array di bawah dengan hasil rekaman dari [env:ir-capture]
-//    sesuai remote AC/kipas fisik Anda! (Default: pola standar NEC 38kHz)
+// 4. KODE RAW IR AC PRESET SUHU (HASIL REKAMAN KY-022 [env:ir-capture])
+//    Isi 3 preset suhu dari remote AC asli Anda: 20°C (Dingin), 24°C (Normal), 26°C (Hemat), & OFF
 // =====================================================================
-static const uint16_t IR_RAW_AC_ON[] = {
+static const uint16_t IR_RAW_AC_ON_20[] = {
+    9000, 4500,
+    560, 560,  560, 560,  560, 1690, 560, 560,  560, 560,  560, 1690, 560, 560,  560, 560,
+    560, 1690, 560, 1690, 560, 560,  560, 1690, 560, 1690, 560, 560,  560, 1690, 560, 1690,
+    560, 560,  560, 1690, 560, 560,  560, 560,  560, 560,  560, 560,  560, 560,  560, 560,
+    560, 1690, 560, 560,  560, 1690, 560, 1690, 560, 1690, 560, 1690, 560, 1690, 560, 1690,
+    560
+};
+
+static const uint16_t IR_RAW_AC_ON_24[] = {
+    9000, 4500,
+    560, 560,  560, 560,  560, 1690, 560, 560,  560, 560,  560, 1690, 560, 560,  560, 560,
+    560, 1690, 560, 1690, 560, 560,  560, 1690, 560, 1690, 560, 560,  560, 1690, 560, 1690,
+    560, 560,  560, 1690, 560, 560,  560, 560,  560, 560,  560, 560,  560, 560,  560, 560,
+    560, 1690, 560, 560,  560, 1690, 560, 1690, 560, 1690, 560, 1690, 560, 1690, 560, 1690,
+    560
+};
+
+static const uint16_t IR_RAW_AC_ON_26[] = {
     9000, 4500,
     560, 560,  560, 560,  560, 1690, 560, 560,  560, 560,  560, 1690, 560, 560,  560, 560,
     560, 1690, 560, 1690, 560, 560,  560, 1690, 560, 1690, 560, 560,  560, 1690, 560, 1690,

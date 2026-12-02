@@ -19,7 +19,7 @@ const state = flow.get("uiState") || {
     devices: {
         lampu: { on: false, source: "init", updatedAt: "-" },
         kipas: { on: false, source: "init", updatedAt: "-" },
-        ac:    { on: false, source: "init", updatedAt: "-" }
+        ac:    { on: false, temp: 24, source: "init", updatedAt: "-" }
     },
     stats: { total: 0, accepted: 0, rejected: 0, rulesFired: 0 },
     lastEvent: null,
@@ -53,16 +53,30 @@ if (msg.topic === "room/status/telemetry" && msg.payload && typeof msg.payload =
 
     if (lampuVal !== undefined) state.devices.lampu = { on: on(lampuVal), source: "telemetry", updatedAt: waktu };
     if (kipasVal !== undefined) state.devices.kipas = { on: on(kipasVal), source: "telemetry", updatedAt: waktu };
-    if (t.ac !== undefined)     state.devices.ac    = { on: on(t.ac),     source: "telemetry", updatedAt: waktu };
+    if (t.ac !== undefined || t.ac_temp !== undefined) {
+        const prevTemp = (state.devices.ac && state.devices.ac.temp) ? state.devices.ac.temp : 24;
+        const nextTemp = num(t.ac_temp) !== null ? Math.round(num(t.ac_temp)) : prevTemp;
+        state.devices.ac = {
+            on: t.ac !== undefined ? on(t.ac) : !!(state.devices.ac && state.devices.ac.on),
+            temp: nextTemp,
+            source: "telemetry",
+            updatedAt: waktu
+        };
+    }
 }
 
 // 2. Update optimistik aktuator saat perintah immediate dipublish
 if (msg.cmd && msg.cmd.mode === "immediate" && state.devices[msg.cmd.target]) {
-    state.devices[msg.cmd.target] = {
+    const prev = state.devices[msg.cmd.target];
+    const next = {
         on: msg.cmd.action === "turn_on",
         source: "command",
         updatedAt: waktu
     };
+    if (msg.cmd.target === "ac") {
+        next.temp = msg.cmd.ac_temp !== undefined ? msg.cmd.ac_temp : (prev.temp || 24);
+    }
+    state.devices[msg.cmd.target] = next;
 }
 
 // 3. Sinkronkan status koneksi ESP32

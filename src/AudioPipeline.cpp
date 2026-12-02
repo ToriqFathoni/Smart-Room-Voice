@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <WiFi.h>
 #include <driver/i2s.h>
 #include <cstring>
 #include <cstdlib>
@@ -153,25 +154,33 @@ void Task_WakeWord(void* pvParameters) {
         }
 
 #if ENABLE_AUTO_VOICE_WAKE
-        // 3. Mode selalu-dengar kontinu: terus isi pre-roll ring buffer & deteksi awal ucapan ("Woi Suki...")
+        // 3. Mode selalu-dengar kontinu: tunggu Wi-Fi terhubung & 2 detik stabil setelah boot,
+        //    hapus DC offset sebelum hitung RMS supaya mic INMP441 tidak kepicu noise konstan
         if (!triggered && sI2sReady) {
             size_t bytesRead = 0;
             if (i2s_read(I2S_NUM_0, vadBuf, sizeof(vadBuf), &bytesRead, pdMS_TO_TICKS(25)) == ESP_OK && bytesRead > 0) {
                 size_t n = bytesRead / sizeof(int32_t);
+                int64_t sumRaw = 0;
+                for (size_t i = 0; i < n; ++i) {
+                    sumRaw += convertInmp441Sample(vadBuf[i]);
+                }
+                int32_t dcMean = static_cast<int32_t>(sumRaw / static_cast<int64_t>(n));
                 uint64_t sumSq = 0;
                 for (size_t i = 0; i < n; ++i) {
-                    int16_t s = convertInmp441Sample(vadBuf[i]);
-                    pushPreRollSample(s);
-                    int32_t sv = static_cast<int32_t>(s);
-                    sumSq += static_cast<uint64_t>(sv * sv);
+                    int32_t ac = static_cast<int32_t>(convertInmp441Sample(vadBuf[i])) - dcMean;
+                    if (ac > 32767) ac = 32767;
+                    else if (ac < -32768) ac = -32768;
+                    int16_t cleanSample = static_cast<int16_t>(ac);
+                    pushPreRollSample(cleanSample);
+                    sumSq += static_cast<uint64_t>(ac * ac);
                 }
-                if (now - lastTriggerMs > 1500) {
+                if (WiFi.status() == WL_CONNECTED && now > 2500 && (now - lastTriggerMs > 2000)) {
                     float rms = sqrtf(static_cast<float>(sumSq) / static_cast<float>(n));
                     if (rms >= VOICE_WAKE_RMS_THRESH) {
                         hotFrames++;
                         if (hotFrames >= 2) {
                             hotFrames = 0;
-                            Serial.printf("[WakeWord] Suara terdeteksi (RMS=%.0f) -> merekam & mengecek \"%s\"...\n",
+                            Serial.printf("[WakeWord] Suara terdeteksi (AC-RMS=%.0f) -> merekam & mengecek \"%s\"...\n",
                                           rms, WAKE_WORD_PHRASE);
                             triggered = true;
                             autoWake = true;
@@ -242,20 +251,44 @@ void Task_AudioCapture(void* pvParameters) {
             }
 
             uint32_t remainMs = isAuto
-                ? (VOICE_RECORD_MS > AUDIO_PREROLL_MS ? (VOICE_RECORD_MS - AUDIO_PREROLL_MS) : 3000)
+                ? (VOICE_RECORD_MS > AUDIO_PREROLL_MS ? (VOICE_RECORD_MS - AUDIO_PREROLL_MS) : 6000)
                 : VOICE_RECORD_MS;
 
             sStopRecordFlag = false;
             xTimerChangePeriod(tmrRecStop, pdMS_TO_TICKS(remainMs), pdMS_TO_TICKS(50));
             xTimerStart(tmrRecStop, pdMS_TO_TICKS(50));
 
+            uint32_t recStartMs  = millis();
+            uint32_t lastVoiceMs = recStartMs;
+            bool stoppedBySilence = false;
+
             while (!sStopRecordFlag && samplesWritten < maxSamples) {
                 size_t bytesRead = 0;
                 esp_err_t res = i2s_read(I2S_NUM_0, dmaChunk, sizeof(dmaChunk), &bytesRead, pdMS_TO_TICKS(60));
                 if (res == ESP_OK && bytesRead > 0) {
                     size_t count = bytesRead / sizeof(int32_t);
+                    int64_t sumRaw = 0;
+                    for (size_t i = 0; i < count; ++i) sumRaw += convertInmp441Sample(dmaChunk[i]);
+                    int32_t dcMean = static_cast<int32_t>(sumRaw / static_cast<int64_t>(count));
+
+                    uint64_t sumSq = 0;
                     for (size_t i = 0; i < count && samplesWritten < maxSamples; ++i) {
-                        pcmOut[samplesWritten++] = convertInmp441Sample(dmaChunk[i]);
+                        int32_t ac = static_cast<int32_t>(convertInmp441Sample(dmaChunk[i])) - dcMean;
+                        if (ac > 32767) ac = 32767;
+                        else if (ac < -32768) ac = -32768;
+                        pcmOut[samplesWritten++] = static_cast<int16_t>(ac);
+                        sumSq += static_cast<uint64_t>(ac * ac);
+                    }
+
+                    uint32_t nowMs = millis();
+                    float chunkRms = sqrtf(static_cast<float>(sumSq) / static_cast<float>(count));
+                    if (chunkRms >= VOICE_SILENCE_RMS_THRESH) {
+                        lastVoiceMs = nowMs;
+                    }
+                    if ((nowMs - recStartMs) >= VOICE_MIN_RECORD_MS &&
+                        (nowMs - lastVoiceMs) >= VOICE_SILENCE_STOP_MS) {
+                        stoppedBySilence = true;
+                        break;
                     }
                 }
             }
@@ -265,8 +298,10 @@ void Task_AudioCapture(void* pvParameters) {
             size_t totalWavBytes = 44U + actualPcmBytes;
             writeWavHeader(wavBuf, actualPcmBytes, AUDIO_SAMPLE_RATE);
 
-            Serial.printf("[Audio] Rekaman selesai (%u byte WAV). Mengirim ke Node-RED untuk cek \"%s\"...\n",
-                          static_cast<unsigned>(totalWavBytes), WAKE_WORD_PHRASE);
+            Serial.printf("[Audio] Rekaman selesai (%u ms, %s, %u byte WAV). Mengirim ke Node-RED...\n",
+                          static_cast<unsigned>(millis() - recStartMs + (isAuto ? AUDIO_PREROLL_MS : 0)),
+                          stoppedBySilence ? "auto-stop hening" : "batas maks",
+                          static_cast<unsigned>(totalWavBytes));
 
             ActuatorCmd doneSig{};
             strcpy(doneSig.target, "buzzer");

@@ -10,6 +10,10 @@ const cases = [
     // [nama, payload, diharapkan lolos?]
     ["immediate valid", base, true],
     ["immediate AC ON", { ...base, action: "turn_on", target: "ac" }, true],
+    ["immediate AC ON dengan suhu 24C", { ...base, action: "turn_on", target: "ac", ac_temp: 24 }, true],
+    ["suhu AC 500C ditolak (S4)", { ...base, action: "turn_on", target: "ac", ac_temp: 500 }, false],
+    ["suhu AC 10C di bawah batas ditolak", { ...base, action: "turn_on", target: "ac", ac_temp: 10 }, false],
+    ["ac_temp pada lampu ditolak", { ...base, action: "turn_on", target: "lampu", ac_temp: 24 }, false],
     ["huruf besar & spasi dinormalisasi", { ...base, action: " TURN_OFF ", target: "Kipas" }, true],
     ["conditional kosong 60s", cond({}), true],
     ["conditional suhu 30", cond({ trigger_type: "temp_c", comparator: ">", trigger_value: 30 }), true],

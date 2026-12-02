@@ -130,7 +130,18 @@ void Task_ActuatorControl(void* pvParameters) {
                     handled = true;
                 } else if (strcmp(cmd.target, "ac") == 0) {
                     if (turnOn) {
-                        sendIrRaw38kHz(IR_RAW_AC_ON, sizeof(IR_RAW_AC_ON) / sizeof(IR_RAW_AC_ON[0]));
+                        uint8_t t = (cmd.acTemp >= 16 && cmd.acTemp <= 30)
+                            ? cmd.acTemp
+                            : (currentActuators.acTemp >= 16 ? currentActuators.acTemp : 24);
+                        currentActuators.acTemp = t;
+                        if (t <= 21) {
+                            sendIrRaw38kHz(IR_RAW_AC_ON_20, sizeof(IR_RAW_AC_ON_20) / sizeof(IR_RAW_AC_ON_20[0]));
+                        } else if (t <= 25) {
+                            sendIrRaw38kHz(IR_RAW_AC_ON_24, sizeof(IR_RAW_AC_ON_24) / sizeof(IR_RAW_AC_ON_24[0]));
+                        } else {
+                            sendIrRaw38kHz(IR_RAW_AC_ON_26, sizeof(IR_RAW_AC_ON_26) / sizeof(IR_RAW_AC_ON_26[0]));
+                        }
+                        Serial.printf("[Actuator] AC IR ON -> Target suhu %u C\n", t);
                     } else {
                         sendIrRaw38kHz(IR_RAW_AC_OFF, sizeof(IR_RAW_AC_OFF) / sizeof(IR_RAW_AC_OFF[0]));
                     }

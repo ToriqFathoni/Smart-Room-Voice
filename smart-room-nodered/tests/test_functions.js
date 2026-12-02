@@ -67,6 +67,8 @@ r = load("clear_rules")({}, node, flow, env({}));
 t("clear_rules: topic benar & mirror kosong", r[0].topic === "room/rules/clear" && r[1].payload.length === 0 && store.rules.length === 0);
 r = load("manual_command")({ payload: "ac|turn_off" }, node, flow, env({}));
 t("manual_command: payload benar", r.payload.target === "ac" && r.payload.mode === "immediate");
+r = load("manual_command")({ payload: "ac|turn_on|22" }, node, flow, env({}));
+t("manual_command: ac dengan suhu 22C", r.payload.target === "ac" && r.payload.ac_temp === 22);
 t("manual_command: format salah -> null", load("manual_command")({ payload: "xxx" }, node, flow, env({})) === null);
 
 // ui_sync (modern dashboard state aggregator)

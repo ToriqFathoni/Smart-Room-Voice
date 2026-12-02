@@ -112,6 +112,10 @@ static void handleCommandNow(const uint8_t* payload, unsigned int length) {
     ActuatorCmd cmd{};
     normalizeTarget(cmd.target, sizeof(cmd.target), doc["target"] | "");
     normalizeAction(cmd.action, sizeof(cmd.action), doc["action"] | "");
+    int reqTemp = doc["ac_temp"] | 0;
+    if (reqTemp >= 16 && reqTemp <= 30) {
+        cmd.acTemp = static_cast<uint8_t>(reqTemp);
+    }
 
     if (!isWhitelistedTarget(cmd.target) || !isWhitelistedAction(cmd.action)) {
         publishFeedback("error", "rejected_by_esp32_guard");
@@ -253,6 +257,7 @@ static void publishTelemetry() {
     doc["lampu"]        = snapAct.lampuOn ? 1 : 0;
     doc["kipas"]        = snapAct.kipasOn ? 1 : 0;
     doc["ac"]           = snapAct.acOn ? 1 : 0;
+    doc["ac_temp"]      = snapAct.acTemp;
     doc["rules"]        = activeRuleCount;
     doc["active_rules"] = activeRuleCount;
     doc["is_valid"]     = snapSensor.isValid;
