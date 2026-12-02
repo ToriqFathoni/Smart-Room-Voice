@@ -15,6 +15,9 @@
 #define DHT_TYPE        DHT22
 #define SLEEP_TIME_SEC  10
 #define ADV_DURATION_MS 1500
+#ifndef ENABLE_DEEP_SLEEP
+#define ENABLE_DEEP_SLEEP 1          // 1 = Deep Sleep hemat daya; 0 = tetap aktif agar port USB Serial (COM13) tidak putus
+#endif
 
 static DHT dht(PIN_DHT, DHT_TYPE);
 
@@ -30,36 +33,46 @@ RTC_DATA_ATTR float lastValidTemp = 26.5f;
 RTC_DATA_ATTR float lastValidHum  = 60.0f;
 RTC_DATA_ATTR uint32_t bootCount  = 0;
 
-void setup() {
-    Serial.begin(115200);
-    delay(80);
+/**
+ * @brief Jalankan satu siklus pembacaan PIR + DHT22, cetak ke Serial, dan broadcast BLE.
+ */
+static void runSensorAndBleCycle() {
     bootCount++;
 
-    pinMode(PIN_PIR, INPUT);
-    dht.begin();
-
     esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
-    bool pirTriggered = (wakeupReason == ESP_SLEEP_WAKEUP_EXT0) || (digitalRead(PIN_PIR) == HIGH);
+    int pirPinState = digitalRead(PIN_PIR);
+    bool pirTriggered = (wakeupReason == ESP_SLEEP_WAKEUP_EXT0) || (pirPinState == HIGH);
 
     Serial.printf("\n[BOOT #%u] Wakeup Reason: %s\n",
                   bootCount,
                   (wakeupReason == ESP_SLEEP_WAKEUP_EXT0) ? "PIR MOTION (EXT0)" : "TIMER / RESET");
 
     uint8_t motionState = pirTriggered ? 1 : 0;
+    Serial.printf("[PIR] Pin GPIO%d: %s | Gerakan: %s (%u)\n",
+                  static_cast<int>(PIN_PIR),
+                  (pirPinState == HIGH) ? "HIGH" : "LOW",
+                  motionState ? "TERDETEKSI" : "TIDAK ADA",
+                  motionState);
+
     float t = dht.readTemperature();
     float h = dht.readHumidity();
+    bool dhtValid = (!isnan(t) && !isnan(h));
 
-    if (!isnan(t) && !isnan(h)) {
+    if (dhtValid) {
         lastValidTemp = t;
         lastValidHum  = h;
+        Serial.printf("[DHT22] Pin GPIO%d OK -> Suhu: %.2f C | Kelembapan: %.2f %%\n",
+                      PIN_DHT, t, h);
     } else {
-        Serial.println("[SENSOR] DHT22 memakai nilai cache RTC terakhir.");
+        Serial.printf("[DHT22] Pin GPIO%d gagal dibaca (temp=%s, hum=%s), memakai cache RTC.\n",
+                      PIN_DHT,
+                      isnan(t) ? "NaN" : "OK",
+                      isnan(h) ? "NaN" : "OK");
     }
 
-    Serial.printf("[DATA] Motion: %u | Suhu: %.2f C | Hum: %.2f %%\n",
-                  motionState, lastValidTemp, lastValidHum);
+    Serial.printf("[DATA] Motion: %u | Suhu: %.2f C | Hum: %.2f %% [%s]\n",
+                  motionState, lastValidTemp, lastValidHum, dhtValid ? "LIVE" : "CACHE");
 
-    BLEDevice::init("SMARTROOM_NODE");
     BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
 
     SensorAdvPayload payload{};
@@ -84,6 +97,27 @@ void setup() {
     Serial.println("[BLE] Broadcasting paket SMARTROOM_NODE selama 1.5 detik...");
     delay(ADV_DURATION_MS);
     pAdvertising->stop();
+}
+
+void setup() {
+    Serial.setTxBufferSize(1024);
+    Serial.begin(115200);
+#if !ENABLE_DEEP_SLEEP
+    unsigned long waitStart = millis();
+    while (!Serial && (millis() - waitStart < 2000)) {
+        delay(10);
+    }
+    delay(1000);  // Beri waktu stabilisasi DHT22 setelah reset pada mode debug USB
+#else
+    delay(80);
+#endif
+
+    pinMode(PIN_PIR, INPUT);
+    dht.begin();
+    BLEDevice::init("SMARTROOM_NODE");
+
+#if ENABLE_DEEP_SLEEP
+    runSensorAndBleCycle();
     BLEDevice::deinit(true);
 
     esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(SLEEP_TIME_SEC) * 1000000ULL);
@@ -96,7 +130,14 @@ void setup() {
 
     Serial.flush();
     esp_deep_sleep_start();
+#endif
 }
 
 void loop() {
+#if !ENABLE_DEEP_SLEEP
+    runSensorAndBleCycle();
+    Serial.printf("[DEBUG] Mode USB Serial aktif (Deep Sleep nonaktif). Siklus berikutnya dalam %ds...\n",
+                  SLEEP_TIME_SEC);
+    delay(SLEEP_TIME_SEC * 1000UL);
+#endif
 }
