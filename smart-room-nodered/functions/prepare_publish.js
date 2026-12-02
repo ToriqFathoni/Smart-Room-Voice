@@ -4,9 +4,10 @@
 const cmd = msg.payload;
 const topic = cmd.mode === "immediate" ? "room/command/now" : "room/rules/new";
 
+const tempTag = (cmd.target === "ac" && cmd.ac_temp !== undefined) ? (" (" + cmd.ac_temp + "°C)") : "";
 const desc = cmd.mode === "immediate"
-    ? cmd.target + " -> " + cmd.action
-    : "jika " + cmd.trigger_type + " " + cmd.comparator + " " + cmd.trigger_value + " maka " + cmd.target + " -> " + cmd.action;
+    ? cmd.target + " -> " + cmd.action + tempTag
+    : "jika " + cmd.trigger_type + " " + cmd.comparator + " " + cmd.trigger_value + " maka " + cmd.target + " -> " + cmd.action + tempTag;
 
 msg.cmd   = cmd;
 msg.topic = topic;

@@ -63,6 +63,19 @@ if (mode === "conditional") {
     trigger_value = trigger_type === "room_empty_sec" ? Math.round(v) : v;
 }
 
-// Objek bersih: HANYA 6 field kontrak (field tambahan dari Gemini dibuang)
-msg.payload = { action, target, mode, trigger_type, comparator, trigger_value };
+// Validasi suhu AC opsional (khusus target="ac", rentang aman 16-30 C)
+let ac_temp = undefined;
+if (raw.ac_temp !== undefined && raw.ac_temp !== null && raw.ac_temp !== "") {
+    if (target !== "ac") return reject("ac_temp hanya diizinkan untuk target ac");
+    if (typeof raw.ac_temp === "boolean") return reject("ac_temp bukan angka");
+    const tVal = Number(raw.ac_temp);
+    if (!Number.isFinite(tVal)) return reject("ac_temp bukan angka");
+    if (tVal < 16 || tVal > 30) return reject("suhu AC di luar rentang aman 16-30°C: " + tVal);
+    ac_temp = Math.round(tVal);
+}
+
+// Objek bersih: 6 field kontrak (+ ac_temp hanya bila diisi untuk AC)
+const clean = { action, target, mode, trigger_type, comparator, trigger_value };
+if (ac_temp !== undefined) clean.ac_temp = ac_temp;
+msg.payload = clean;
 return [msg, null];

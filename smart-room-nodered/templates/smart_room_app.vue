@@ -512,23 +512,37 @@
           <div
             v-for="d in deviceCards"
             :key="d.key"
-            :class="['sr-dev-card', d.isOn ? 'is-on tone-' + d.tone : 'is-off']"
+            :class="['sr-dev-card', d.isOn ? 'is-on tone-' + d.tone : 'is-off', d.key === 'ac' ? 'has-stepper' : '']"
             @click="toggleDevice(d)"
           >
-            <div class="sr-dev-ico-box">
-              <v-icon
-                :icon="d.isOn ? d.iconOn : d.iconOff"
-                size="21"
-                :color="d.isOn ? '#ffffff' : '#64748b'"
-                :class="d.key === 'kipas' && d.isOn ? 'sr-fan-spin' : ''"
-              ></v-icon>
+            <div class="sr-dev-main-row">
+              <div class="sr-dev-ico-box">
+                <v-icon
+                  :icon="d.isOn ? d.iconOn : d.iconOff"
+                  size="21"
+                  :color="d.isOn ? '#ffffff' : '#64748b'"
+                  :class="d.key === 'kipas' && d.isOn ? 'sr-fan-spin' : ''"
+                ></v-icon>
+              </div>
+              <div class="sr-dev-meta">
+                <div class="sr-dev-label">{{ d.label }}</div>
+                <div class="sr-dev-hw">
+                  {{ d.hw }} &bull; {{ d.isOn ? (d.key === 'ac' ? acTemp + '°C' : 'Menyala') : 'Mati' }}
+                </div>
+              </div>
+              <div :class="['sr-switch', d.isOn ? 'is-checked' : '']">
+                <span class="sr-switch-thumb"></span>
+              </div>
             </div>
-            <div class="sr-dev-meta">
-              <div class="sr-dev-label">{{ d.label }}</div>
-              <div class="sr-dev-hw">{{ d.hw }} &bull; {{ d.isOn ? 'Menyala' : 'Mati' }}</div>
-            </div>
-            <div :class="['sr-switch', d.isOn ? 'is-checked' : '']">
-              <span class="sr-switch-thumb"></span>
+
+            <!-- Stepper Suhu AC (16-30 C) Sinkron dengan KY-022 / Voice -->
+            <div v-if="d.key === 'ac'" class="sr-ac-bar" @click.stop>
+              <button class="sr-ac-step" @click="adjustAcTemp(-1)" :disabled="acTemp <= 16" title="Turunkan suhu AC">−</button>
+              <div class="sr-ac-readout">
+                <strong>{{ acTemp }}°C</strong>
+                <span>{{ acTemp <= 21 ? 'Dingin' : (acTemp <= 25 ? 'Normal' : 'Hemat') }}</span>
+              </div>
+              <button class="sr-ac-step" @click="adjustAcTemp(1)" :disabled="acTemp >= 30" title="Naikkan suhu AC">+</button>
             </div>
           </div>
         </div>
@@ -630,7 +644,7 @@ export default {
         devices: {
           lampu: dev.lampu || { on: false },
           kipas: dev.kipas || { on: false },
-          ac: dev.ac || { on: false }
+          ac: Object.assign({ on: false, temp: 24 }, dev.ac || {})
         },
         stats: Object.assign({ total: 0, accepted: 0, rejected: 0, rulesFired: 0 }, p.stats || {}),
         lastEvent: p.lastEvent || null,
@@ -753,6 +767,9 @@ export default {
       for (const p of pts) if (p.y < best.y) best = p
       return best
     },
+    acTemp() {
+      return (this.state.devices.ac && this.state.devices.ac.temp) ? this.state.devices.ac.temp : 24
+    },
     deviceCards() {
       return [
         { key: 'lampu', label: 'Lampu Ruangan', hw: 'Relay Ch-1', iconOn: 'mdi-lightbulb-on', iconOff: 'mdi-lightbulb-outline', tone: 'coral', isOn: !!this.state.devices.lampu.on },
@@ -833,7 +850,14 @@ export default {
     },
     toggleDevice(d) {
       const nextAction = d.isOn ? 'turn_off' : 'turn_on'
-      this.send({ payload: { uiAction: 'manual', command: d.key + '|' + nextAction } })
+      const cmd = (d.key === 'ac' && nextAction === 'turn_on')
+        ? ('ac|turn_on|' + this.acTemp)
+        : (d.key + '|' + nextAction)
+      this.send({ payload: { uiAction: 'manual', command: cmd } })
+    },
+    adjustAcTemp(delta) {
+      const next = Math.min(30, Math.max(16, this.acTemp + delta))
+      this.send({ payload: { uiAction: 'manual', command: 'ac|turn_on|' + next } })
     },
     clearAllRules() {
       this.send({ payload: { uiAction: 'clear_rules' } })
@@ -1928,12 +1952,62 @@ export default {
 }
 .sr-dev-card {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  gap: 10px;
   padding: 13px 14px;
   border-radius: 16px;
   cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.2s ease;
+}
+.sr-dev-main-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+.sr-ac-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 11px;
+  padding: 5px 7px;
+}
+.sr-dev-card.is-off .sr-ac-bar {
+  background: #ffffff;
+}
+.sr-ac-step {
+  width: 28px;
+  height: 26px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.28);
+  color: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sr-dev-card.is-off .sr-ac-step {
+  background: #f1f5f9;
+  color: #334155;
+}
+.sr-ac-step:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.sr-ac-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+}
+.sr-ac-readout span {
+  font-size: 11px;
+  opacity: 0.8;
 }
 .sr-dev-card:hover {
   transform: translateY(-1px);
