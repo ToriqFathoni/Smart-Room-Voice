@@ -33,7 +33,10 @@
 // Set 1 untuk modul relay Active-LOW (umum di pasaran), ubah ke 0 jika Active-HIGH
 #define RELAY_ACTIVE_LOW        1
 
-// IR Transmitter KY-005 (+ NPN 2N2222 + Resistor 100-220 Ohm ke Base)
+// IR Transmitter KY-005 (Active-HIGH lewat Hardware RMT 38 kHz)
+// Catatan pinout TO-92 (sisi datar/tulisan menghadap Anda, kiri -> kanan):
+//   - BC547C        : C - B - E (Collector - Base - Emitter)
+//   - 2N2222 / S8050: E - B - C (Emitter - Base - Collector)
 #define PIN_IR_TX               12
 #define IR_CARRIER_HZ           38000
 

@@ -109,7 +109,11 @@ void setup() {
     }
     delay(1000);  // Beri waktu stabilisasi DHT22 setelah reset pada mode debug USB
 #else
-    delay(80);
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED) {
+        delay(1000);  // Cold boot (power-on/reset): beri jeda 1s agar pembacaan DHT22 pertama langsung LIVE
+    } else {
+        delay(80);    // Bangun dari Deep Sleep: tetap hemat daya
+    }
 #endif
 
     pinMode(PIN_PIR, INPUT);
@@ -123,9 +127,9 @@ void setup() {
     esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(SLEEP_TIME_SEC) * 1000000ULL);
     if (digitalRead(PIN_PIR) == LOW) {
         esp_sleep_enable_ext0_wakeup(PIN_PIR, 1);
-        Serial.println("[SLEEP] Masuk Deep Sleep (Timer 10s + EXT0 PIR aktif)...");
+        Serial.printf("[SLEEP] Masuk Deep Sleep (Timer %ds + EXT0 PIR aktif)...\n", SLEEP_TIME_SEC);
     } else {
-        Serial.println("[SLEEP] PIR masih HIGH, masuk Deep Sleep (Timer 10s saja)...");
+        Serial.printf("[SLEEP] PIR masih HIGH, masuk Deep Sleep (Timer %ds saja)...\n", SLEEP_TIME_SEC);
     }
 
     Serial.flush();

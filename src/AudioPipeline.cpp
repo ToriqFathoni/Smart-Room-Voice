@@ -13,7 +13,9 @@ static constexpr size_t PREROLL_SAMPLES = (static_cast<size_t>(AUDIO_SAMPLE_RATE
 static volatile bool sStopRecordFlag      = false;
 static volatile bool sRecordingActive     = false;
 static volatile bool sTriggeredByAutoWake = false;
-static bool sI2sReady = false;
+static volatile bool sI2sReady            = false;
+static volatile bool sI2sInitBusy         = false;
+static portMUX_TYPE  sI2sInitMux          = portMUX_INITIALIZER_UNLOCKED;
 
 // Ring buffer pre-roll (450 ms) agar suku kata awal "Woi" dari "Woi Suki" ikut terekam utuh!
 static int16_t sPreRollBuf[PREROLL_SAMPLES];
@@ -64,7 +66,20 @@ static void writeWavHeader(uint8_t* hdr, uint32_t pcmDataBytes, uint32_t sampleR
 }
 
 static bool initI2sMicrophone() {
-    if (sI2sReady) return true;
+    for (;;) {
+        portENTER_CRITICAL(&sI2sInitMux);
+        if (sI2sReady) {
+            portEXIT_CRITICAL(&sI2sInitMux);
+            return true;
+        }
+        if (!sI2sInitBusy) {
+            sI2sInitBusy = true;
+            portEXIT_CRITICAL(&sI2sInitMux);
+            break;
+        }
+        portEXIT_CRITICAL(&sI2sInitMux);
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 
     i2s_config_t i2sConfig = {};
     i2sConfig.mode = static_cast<i2s_mode_t>(I2S_MODE_MASTER | I2S_MODE_RX);
@@ -85,19 +100,28 @@ static bool initI2sMicrophone() {
     pinConfig.data_out_num = I2S_PIN_NO_CHANGE;
     pinConfig.data_in_num = PIN_I2S_SD;
 
+    bool ok = true;
     if (i2s_driver_install(I2S_NUM_0, &i2sConfig, 0, nullptr) != ESP_OK) {
         Serial.println("[Audio] ERROR: Gagal install driver I2S_NUM_0!");
-        return false;
-    }
-    if (i2s_set_pin(I2S_NUM_0, &pinConfig) != ESP_OK) {
+        ok = false;
+    } else if (i2s_set_pin(I2S_NUM_0, &pinConfig) != ESP_OK) {
         Serial.println("[Audio] ERROR: Gagal set pin I2S INMP441!");
-        return false;
+        i2s_driver_uninstall(I2S_NUM_0);
+        ok = false;
+    } else {
+        i2s_zero_dma_buffer(I2S_NUM_0);
     }
-    i2s_zero_dma_buffer(I2S_NUM_0);
-    sI2sReady = true;
-    Serial.printf("[Audio] Mic I2S INMP441 siap (SCK=%d, WS=%d, SD=%d, %d Hz).\n",
-                  PIN_I2S_SCK, PIN_I2S_WS, PIN_I2S_SD, AUDIO_SAMPLE_RATE);
-    return true;
+
+    portENTER_CRITICAL(&sI2sInitMux);
+    sI2sReady    = ok;
+    sI2sInitBusy = false;
+    portEXIT_CRITICAL(&sI2sInitMux);
+
+    if (ok) {
+        Serial.printf("[Audio] Mic I2S INMP441 siap (SCK=%d, WS=%d, SD=%d, %d Hz).\n",
+                      PIN_I2S_SCK, PIN_I2S_WS, PIN_I2S_SD, AUDIO_SAMPLE_RATE);
+    }
+    return ok;
 }
 
 static inline int16_t convertInmp441Sample(int32_t raw32) {
@@ -144,12 +168,17 @@ void Task_WakeWord(void* pvParameters) {
             }
         }
 
-        // 2. Cadangan: Trigger via Serial Monitor ('r' atau 'R')
+        // 2. Cadangan: Trigger via Serial Monitor ('r' = rekam suara, 'i' = tes IR 1 detik di GPIO 12)
         while (Serial.available() > 0) {
             char ch = static_cast<char>(Serial.read());
             if ((ch == 'r' || ch == 'R') && (now - lastTriggerMs > 800)) {
                 Serial.println("[WakeWord] Trigger rekam suara via Serial Monitor!");
                 triggered = true;
+            } else if (ch == 'i' || ch == 'I') {
+                ActuatorCmd irTestCmd{};
+                strncpy(irTestCmd.target, "ir_test", sizeof(irTestCmd.target) - 1);
+                strncpy(irTestCmd.action, "pulse_1s", sizeof(irTestCmd.action) - 1);
+                xQueueSend(qCmdToActuator, &irTestCmd, pdMS_TO_TICKS(50));
             }
         }
 
