@@ -55,10 +55,10 @@ Smart-Room-Voice/
 
 | Anggota | Peran | Cakupan Komponen |
 | :--- | :--- | :--- |
-| **Orang 1** | Lead Firmware & FreeRTOS Architect | Kerangka SMP Dual-Core ESP32-S3 #1, Queue/Mutex/Timer, `Task_MQTTHandler`, `Task_RuleEngine`, integrasi firmware |
-| **Orang 2** | Audio Pipeline, Wake Word & Actuator Specialist | Mic I2S INMP441 (WAV PSRAM), `ESP-SR` / Push-to-Talk, HTTP POST `/api/voice`, Relay 2-Ch, IR KY-022/KY-005 + 2N2222, Buzzer |
-| **Orang 3** | Sensor Node, Connectivity & Power Specialist | Node Sensor ESP32-S3 #2 (PIR HC-SR501 + DHT22 + Deep Sleep Timer/EXT0 + BLE Broadcast) & `SensorComm` BLE Scanner |
-| **Orang 4** | Cloud AI Orchestrator, Blynk & Docs Lead | Mosquitto Broker, Node-RED (`flows.json`, Gemini Multimodal + Retry 1x, Whitelist Validator), FlowFuse Dashboard 2.0, Blynk, & Dokumentasi |
+| **Toriq** | Lead Firmware & FreeRTOS Architect | Kerangka SMP Dual-Core ESP32-S3 #1, Queue/Mutex/Timer, `Task_MQTTHandler`, `Task_RuleEngine`, integrasi firmware |
+| **Raja** | Audio Pipeline, Wake Word & Actuator Specialist | Mic I2S INMP441 (WAV PSRAM), `ESP-SR` / Push-to-Talk, HTTP POST `/api/voice`, Relay 2-Ch, IR KY-022/KY-005 + 2N2222, Buzzer |
+| **Hashif** | Sensor Node, Connectivity & Power Specialist | Node Sensor ESP32-S3 #2 (PIR HC-SR501 + DHT22 + Deep Sleep Timer/EXT0 + BLE Broadcast) & `SensorComm` BLE Scanner |
+| **Satrio** | Cloud AI Orchestrator, Blynk & Docs Lead | Mosquitto Broker, Node-RED (`flows.json`, Gemini Multimodal + Retry 1x, Whitelist Validator), FlowFuse Dashboard 2.0, Blynk, & Dokumentasi |
 
 ---
 
